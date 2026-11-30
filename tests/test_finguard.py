@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock
 
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 import numpy as np
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
@@ -81,3 +83,9 @@ def test_langgraph_compiles_with_hitl_interrupt() -> None:
         "synthesize_verdict",
         "commit_decision",
     }.issubset(node_names)
+
+
+def test_alembic_initial_migration_head() -> None:
+    cfg = Config("alembic.ini")
+    script = ScriptDirectory.from_config(cfg)
+    assert script.get_current_head() == "0001_initial"
