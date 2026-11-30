@@ -30,7 +30,8 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -e ".[dev]"
 
-# 4. Seed PostgreSQL & ingest policy docs into Qdrant
+# 4. Run PostgreSQL migrations, seed data & ingest policy docs into Qdrant
+alembic upgrade head
 python -m db.seed
 python -m app.rag.ingest
 
