@@ -31,10 +31,15 @@ def _tokenize(text: str) -> list[str]:
 class HybridPolicyRetriever:
     """Combines dense semantic search (Qdrant) with sparse BM25 and Cross-Encoder reranking."""
 
-    def __init__(self) -> None:
-        self._client = get_qdrant_client()
-        self._embedder = TextEmbedding(model_name=settings.embedding_model)
-        self._reranker = TextCrossEncoder(model_name=settings.reranker_model)
+    def __init__(
+        self,
+        client: Any | None = None,
+        embedder: Any | None = None,
+        reranker: Any | None = None,
+    ) -> None:
+        self._client = client or get_qdrant_client()
+        self._embedder = embedder or TextEmbedding(model_name=settings.embedding_model)
+        self._reranker = reranker or TextCrossEncoder(model_name=settings.reranker_model)
         self._chunks = load_policy_chunks()
         self._bm25 = BM25Okapi([_tokenize(c["text"]) for c in self._chunks])
 

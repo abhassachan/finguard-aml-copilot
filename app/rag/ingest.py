@@ -75,7 +75,7 @@ def load_policy_chunks(policy_dir: Path = POLICY_DIR) -> list[dict[str, Any]]:
     return chunks
 
 
-def ingest_policies() -> int:
+def ingest_policies(client: QdrantClient | None = None) -> int:
     chunks = load_policy_chunks()
     if not chunks:
         raise ValueError(f"No policy markdown files found in {POLICY_DIR}")
@@ -84,7 +84,9 @@ def ingest_policies() -> int:
     vectors = list(embedder.embed([c["text"] for c in chunks]))
     vector_dim = len(vectors[0])
 
-    client = get_qdrant_client()
+    owns_client = client is None
+    if client is None:
+        client = get_qdrant_client()
     collection = settings.qdrant_collection
 
     if client.collection_exists(collection):
@@ -104,6 +106,8 @@ def ingest_policies() -> int:
         for chunk, vec in zip(chunks, vectors)
     ]
     client.upsert(collection_name=collection, points=points)
+    if owns_client:
+        client.close()
     return len(points)
 
 
