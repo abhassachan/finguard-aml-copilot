@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from typing import Literal
+import json
+from pathlib import Path
+from typing import AsyncIterator, Literal
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, StreamingResponse
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from pydantic import BaseModel
 
@@ -40,6 +43,13 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="FinGuard Compliance Investigator", version="0.1.0", lifespan=lifespan)
 
+STATIC_INDEX = Path(__file__).resolve().parents[1] / "static" / "index.html"
+
+
+@app.get("/", include_in_schema=False)
+async def dashboard() -> FileResponse:
+    return FileResponse(STATIC_INDEX)
+
 
 @app.get("/health")
 async def health() -> dict[str, str]:
@@ -67,6 +77,26 @@ async def investigate_alert(alert_id: UUID):
         "sql_evidence": result.get("sql_evidence"),
         "retrieved_clauses": result.get("retrieved_clauses"),
     }
+
+
+@app.get("/investigate/{alert_id}/stream")
+async def stream_investigation(alert_id: UUID):
+    alert_ctx = await app.state.repo.get_alert_context(alert_id)
+    if not alert_ctx:
+        raise HTTPException(status_code=404, detail="Alert not found")
+
+    config = {"configurable": {"thread_id": alert_ctx["langgraph_thread_id"]}}
+
+    async def event_stream() -> AsyncIterator[str]:
+        async for update in app.state.graph.astream(
+            {"alert_id": str(alert_id)}, config=config, stream_mode="updates"
+        ):
+            for node_name, payload in update.items():
+                event = {"node": node_name, "data": payload}
+                yield f"data: {json.dumps(event, default=str)}\n\n"
+        yield f"data: {json.dumps({'node': '__interrupt__', 'status': 'PENDING_HUMAN_REVIEW'})}\n\n"
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
 @app.post("/cases/{case_id}/decide")
