@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 import numpy as np
+import pytest
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
 
 from app.agent.graph import build_compliance_graph
+from app.api.main import STATIC_INDEX, app, dashboard, health, stream_investigation
 from app.config import settings
 from app.rag.ingest import load_policy_chunks
 from app.rag.retriever import HybridPolicyRetriever
@@ -89,3 +92,34 @@ def test_alembic_initial_migration_head() -> None:
     cfg = Config("alembic.ini")
     script = ScriptDirectory.from_config(cfg)
     assert script.get_current_head() == "0001_initial"
+
+
+@pytest.mark.asyncio
+async def test_dashboard_and_sse_stream_endpoint() -> None:
+    mock_repo = MagicMock()
+    mock_repo.get_alert_context = AsyncMock(
+        return_value={"alert_id": "99999999-9999-9999-9999-999999999991", "langgraph_thread_id": "thread-1"}
+    )
+
+    async def fake_astream(*args, **kwargs):
+        yield {"triage_alert": {"case_id": "77777777-7777-7777-7777-777777777771"}}
+        yield {"synthesize_verdict": {"verdict": {"recommended_decision": "ESCALATE_SAR"}}}
+
+    mock_graph = MagicMock()
+    mock_graph.astream = fake_astream
+
+    app.state.repo = mock_repo
+    app.state.graph = mock_graph
+
+    assert await health() == {"status": "ok"}
+
+    dash_resp = await dashboard()
+    assert dash_resp.path == STATIC_INDEX
+    assert "FinGuard AML" in STATIC_INDEX.read_text(encoding="utf-8")
+
+    sse_resp = await stream_investigation(UUID("99999999-9999-9999-9999-999999999991"))
+    assert sse_resp.media_type == "text/event-stream"
+    chunks = [chunk async for chunk in sse_resp.body_iterator]
+    body = "".join(c.decode() if isinstance(c, bytes) else c for c in chunks)
+    assert '"node": "triage_alert"' in body
+    assert '"node": "__interrupt__"' in body
