@@ -49,6 +49,8 @@ class HybridPolicyRetriever:
         top_k: int = 4,
         candidate_k: int = 8,
         doc_id_filter: str | None = None,
+        use_bm25: bool = True,
+        use_reranker: bool = True,
     ) -> list[RetrievedClause]:
         # 1. Dense search in Qdrant (with optional metadata filter)
         query_vec = next(iter(self._embedder.embed([query]))).tolist()
@@ -66,13 +68,7 @@ class HybridPolicyRetriever:
             with_payload=True,
         ).points
 
-        # 2. Sparse BM25 search
-        bm25_scores = self._bm25.get_scores(_tokenize(query))
-        bm25_ranked = sorted(
-            enumerate(bm25_scores), key=lambda x: x[1], reverse=True
-        )[:candidate_k]
-
-        # 3. Reciprocal Rank Fusion (RRF)
+        # 2. Reciprocal Rank Fusion (RRF) over Dense + optional Sparse BM25
         rrf_k = 60
         fused: dict[str, dict[str, Any]] = {}
 
@@ -82,40 +78,49 @@ class HybridPolicyRetriever:
             fused.setdefault(cid, {"score": 0.0, "payload": payload})
             fused[cid]["score"] += 1.0 / (rrf_k + rank)
 
-        for rank, (idx, _bm25_score) in enumerate(bm25_ranked, start=1):
-            chunk = self._chunks[idx]
-            meta = chunk["metadata"]
-            if doc_id_filter and meta.get("doc_id") != doc_id_filter:
-                continue
-            cid = meta["clause_id"]
-            fused.setdefault(
-                cid, {"score": 0.0, "payload": {"text": chunk["text"], **meta}}
-            )
-            fused[cid]["score"] += 1.0 / (rrf_k + rank)
+        if use_bm25:
+            bm25_scores = self._bm25.get_scores(_tokenize(query))
+            bm25_ranked = sorted(
+                enumerate(bm25_scores), key=lambda x: x[1], reverse=True
+            )[:candidate_k]
+
+            for rank, (idx, _bm25_score) in enumerate(bm25_ranked, start=1):
+                chunk = self._chunks[idx]
+                meta = chunk["metadata"]
+                if doc_id_filter and meta.get("doc_id") != doc_id_filter:
+                    continue
+                cid = meta["clause_id"]
+                fused.setdefault(
+                    cid, {"score": 0.0, "payload": {"text": chunk["text"], **meta}}
+                )
+                fused[cid]["score"] += 1.0 / (rrf_k + rank)
 
         if not fused:
             return []
 
         candidates = sorted(fused.values(), key=lambda x: x["score"], reverse=True)[:candidate_k]
-        texts = [c["payload"]["text"] for c in candidates]
 
-        # 4. Cross-Encoder Reranking
-        rerank_scores = list(self._reranker.rerank(query, texts))
-        reranked = sorted(
-            zip(candidates, rerank_scores),
-            key=lambda x: x[1],
-            reverse=True,
-        )[:top_k]
+        # 3. Optional Cross-Encoder Reranking
+        if use_reranker:
+            texts = [c["payload"]["text"] for c in candidates]
+            rerank_scores = list(self._reranker.rerank(query, texts))
+            ranked = sorted(
+                zip(candidates, rerank_scores),
+                key=lambda x: x[1],
+                reverse=True,
+            )[:top_k]
+        else:
+            ranked = [(c, c["score"]) for c in candidates[:top_k]]
 
         results: list[RetrievedClause] = []
-        for item, r_score in reranked:
+        for item, final_score in ranked:
             payload = item["payload"]
             results.append(
                 RetrievedClause(
                     clause_id=payload.get("clause_id", "UNKNOWN"),
                     doc_id=payload.get("doc_id", "UNKNOWN"),
                     text=payload.get("text", ""),
-                    score=float(r_score),
+                    score=float(final_score),
                     metadata={k: v for k, v in payload.items() if k != "text"},
                 )
             )

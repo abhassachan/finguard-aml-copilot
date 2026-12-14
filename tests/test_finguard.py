@@ -69,6 +69,14 @@ def test_hybrid_retriever_offline_with_in_memory_qdrant() -> None:
     assert len(hits) == 2
     assert any(h.clause_id == "AML-2.1" for h in hits)
 
+    dense_only = retriever.search(
+        "structuring smurfing 48-hour threshold",
+        top_k=2,
+        use_bm25=False,
+        use_reranker=False,
+    )
+    assert len(dense_only) == 2
+
 
 def test_langgraph_compiles_with_hitl_interrupt() -> None:
     mock_repo = MagicMock()
