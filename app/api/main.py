@@ -34,6 +34,7 @@ async def lifespan(app: FastAPI):
         await checkpointer.setup()
         graph = build_compliance_graph(repo=repo, retriever=retriever, checkpointer=checkpointer)
         app.state.repo = repo
+        app.state.retriever = retriever
         app.state.graph = graph
         try:
             yield
@@ -54,6 +55,17 @@ async def dashboard() -> FileResponse:
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/health/ready")
+async def health_ready() -> dict[str, str]:
+    try:
+        async with app.state.repo.pool.acquire() as conn:
+            await conn.fetchval("SELECT 1;")
+        app.state.retriever._client.get_collections()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Service not ready: {exc}") from exc
+    return {"status": "ready", "postgres": "ok", "qdrant": "ok"}
 
 
 @app.get("/cases")
