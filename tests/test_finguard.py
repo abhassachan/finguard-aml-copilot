@@ -13,7 +13,7 @@ from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
 
 from app.agent.graph import build_compliance_graph
-from app.api.main import STATIC_INDEX, app, dashboard, health, stream_investigation
+from app.api.main import STATIC_INDEX, app, dashboard, health, health_ready, stream_investigation
 from app.config import settings
 from app.rag.ingest import load_policy_chunks
 from app.rag.retriever import HybridPolicyRetriever
@@ -131,3 +131,24 @@ async def test_dashboard_and_sse_stream_endpoint() -> None:
     body = "".join(c.decode() if isinstance(c, bytes) else c for c in chunks)
     assert '"node": "triage_alert"' in body
     assert '"node": "__interrupt__"' in body
+
+
+@pytest.mark.asyncio
+async def test_health_ready_endpoint() -> None:
+    mock_conn = MagicMock()
+    mock_conn.fetchval = AsyncMock(return_value=1)
+
+    acquire_cm = MagicMock()
+    acquire_cm.__aenter__ = AsyncMock(return_value=mock_conn)
+    acquire_cm.__aexit__ = AsyncMock(return_value=False)
+
+    mock_repo = MagicMock()
+    mock_repo.pool.acquire.return_value = acquire_cm
+
+    mock_retriever = MagicMock()
+    mock_retriever._client.get_collections.return_value = []
+
+    app.state.repo = mock_repo
+    app.state.retriever = mock_retriever
+
+    assert await health_ready() == {"status": "ready", "postgres": "ok", "qdrant": "ok"}
