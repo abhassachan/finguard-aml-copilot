@@ -21,7 +21,7 @@ COPY scripts ./scripts
 
 RUN pip install --upgrade pip && pip install -e .
 
-RUN chmod +x /app/scripts/entrypoint.sh
+RUN sed -i 's/\r$//' /app/scripts/entrypoint.sh && chmod +x /app/scripts/entrypoint.sh
 
 EXPOSE 8000
 
