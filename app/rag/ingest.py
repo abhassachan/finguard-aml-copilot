@@ -58,7 +58,9 @@ def load_policy_chunks(policy_dir: Path = POLICY_DIR) -> list[dict[str, Any]]:
         for idx, doc in enumerate(docs):
             clause_header = doc.metadata.get("clause_header", "")
             clause_match = re.search(r"Clause\s+([A-Z0-9\-\.]+)", clause_header)
-            clause_id = clause_match.group(1) if clause_match else f"{base_meta['doc_id']}-{idx}"
+            if not clause_match:
+                continue
+            clause_id = clause_match.group(1)
 
             chunks.append(
                 {

@@ -46,8 +46,18 @@ uvicorn app.api.main:app --reload
 
 Evaluated across 54 natural-language and structured FinTech compliance queries ([eval/golden_cases.json](eval/golden_cases.json)):
 
+### Before (11 chunks, including document-heading chunks)
+
 | Pipeline Variant | Recall@1 | Recall@3 | MRR@3 |
 | :--- | :---: | :---: | :---: |
 | Dense-Only (Qdrant) | 0.74 | 0.93 | 0.83 |
 | Hybrid (Dense + BM25 RRF) | 0.80 | 0.98 | 0.89 |
+| Hybrid + Cross-Encoder Reranker | 0.89 | 0.98 | 0.93 |
+
+### After (8 clause-only chunks — skipping document-heading chunks in `app/rag/ingest.py`)
+
+| Pipeline Variant | Recall@1 | Recall@3 | MRR@3 |
+| :--- | :---: | :---: | :---: |
+| Dense-Only (Qdrant) | 0.76 | 0.98 | 0.86 |
+| Hybrid (Dense + BM25 RRF) | 0.83 | 0.98 | 0.90 |
 | **Hybrid + Cross-Encoder Reranker** | **0.89** | **0.98** | **0.93** |
