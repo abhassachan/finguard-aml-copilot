@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import urlparse
+import uuid
 from uuid import UUID
 
+import asyncpg
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import MemorySaver
@@ -17,6 +23,7 @@ from app.agent.graph import build_compliance_graph
 from app.agent.state import ComplianceVerdict, RetrievalGrade
 from app.api.main import STATIC_INDEX, app
 from app.config import settings
+from app.db.repository import CaseAlreadyDecidedError, PostgresRepository
 from app.rag.retriever import RetrievedClause
 
 ALERT_ID = "99999999-9999-9999-9999-999999999991"
@@ -369,6 +376,7 @@ def test_decide_requires_authentication() -> None:
         return_value=[{"case_id": CASE_ID, "langgraph_thread_id": "thread-auth-1", "decision": "OPEN"}]
     )
     mock_graph = MagicMock()
+    mock_graph.aget_state = AsyncMock(return_value=SimpleNamespace(next=("commit_decision",)))
     mock_graph.aupdate_state = AsyncMock(return_value=None)
     mock_graph.ainvoke = AsyncMock(return_value={"commit_result": {"decision": "MONITOR"}})
 
@@ -383,11 +391,6 @@ def test_decide_requires_authentication() -> None:
     assert res.status_code in (401, 403), f"Expected 401/403 without auth, got {res.status_code}"
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="Deciding before investigation raises KeyError/500 instead of 400/409",
-)
 def test_decide_before_investigation_rejected() -> None:
     repo = _make_repo(BASE_ALERT_CTX, BASE_RISK_TXS, BASE_STRUCTURING)
     repo.list_cases = AsyncMock(
@@ -404,20 +407,16 @@ def test_decide_before_investigation_rejected() -> None:
         f"/cases/{CASE_ID}/decide",
         json={"decision": "MONITOR", "reviewed_by": "officer:jane.doe"},
     )
-    assert res.status_code in (400, 409), f"Expected 400/409 before investigation, got {res.status_code}"
+    assert res.status_code == 409, f"Expected 409 before investigation, got {res.status_code}"
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="POST /cases/{case_id}/decide allows deciding an already-committed case twice instead of returning 409",
-)
 def test_decide_twice_rejected() -> None:
     repo = _make_repo(BASE_ALERT_CTX, BASE_RISK_TXS, BASE_STRUCTURING)
+    thread_id = BASE_ALERT_CTX["langgraph_thread_id"]
     repo.list_cases = AsyncMock(
         side_effect=[
-            [{"case_id": CASE_ID, "langgraph_thread_id": "thread-twice-1", "decision": "PENDING_HUMAN_REVIEW"}],
-            [{"case_id": CASE_ID, "langgraph_thread_id": "thread-twice-1", "decision": "ESCALATE_SAR"}],
+            [{"case_id": CASE_ID, "langgraph_thread_id": thread_id, "decision": "PENDING_HUMAN_REVIEW"}],
+            [{"case_id": CASE_ID, "langgraph_thread_id": thread_id, "decision": "ESCALATE_SAR"}],
         ]
     )
     retriever = _make_retriever([BASE_CLAUSE])
@@ -450,6 +449,187 @@ def test_decide_twice_rejected() -> None:
         json={"decision": "DISMISSED", "reviewed_by": "officer:jane.doe"},
     )
     assert second.status_code == 409, f"Expected 409 on second decision, got {second.status_code}"
+
+
+def test_investigate_and_stream_reject_decided_case_409() -> None:
+    decided_ctx = {**BASE_ALERT_CTX, "case_decision": "ESCALATE_SAR"}
+    repo = _make_repo(decided_ctx, BASE_RISK_TXS, BASE_STRUCTURING)
+    mock_graph = MagicMock()
+    mock_graph.ainvoke = AsyncMock()
+    mock_graph.astream = MagicMock()
+
+    app.state.repo = repo
+    app.state.graph = mock_graph
+
+    client = TestClient(app, raise_server_exceptions=False)
+    assert client.post(f"/investigate/{ALERT_ID}").status_code == 409
+    assert client.get(f"/investigate/{ALERT_ID}/stream").status_code == 409
+    mock_graph.ainvoke.assert_not_awaited()
+    mock_graph.astream.assert_not_called()
+
+    html = STATIC_INDEX.read_text(encoding="utf-8")
+    assert "if (!res.ok)" in html
+
+
+@pytest.mark.asyncio
+async def test_concurrent_decide_requests_preserve_winner_decision_and_reviewer() -> None:
+    """Deterministic race: Request 1 is in progress inside /decide lock when Request 2 arrives."""
+    current_decision = "PENDING_HUMAN_REVIEW"
+    req1_in_commit = asyncio.Event()
+    allow_req1_finish = asyncio.Event()
+
+    async def fake_list_cases():
+        return [{"case_id": CASE_ID, "langgraph_thread_id": BASE_ALERT_CTX["langgraph_thread_id"], "decision": current_decision}]
+
+    async def fake_commit(case_id: UUID, decision: str, reviewed_by: str):
+        nonlocal current_decision
+        req1_in_commit.set()
+        await allow_req1_finish.wait()
+        if current_decision in {"DISMISSED", "MONITOR", "FREEZE_ACCOUNT", "ESCALATE_SAR"}:
+            raise CaseAlreadyDecidedError(f"Already decided ({current_decision})")
+        current_decision = decision
+        return {"case_id": str(case_id), "decision": decision, "reviewed_by": reviewed_by}
+
+    repo = _make_repo(BASE_ALERT_CTX, BASE_RISK_TXS, BASE_STRUCTURING)
+    repo.list_cases = AsyncMock(side_effect=fake_list_cases)
+    repo.commit_case_decision = AsyncMock(side_effect=fake_commit)
+
+    retriever = _make_retriever([BASE_CLAUSE])
+    stub_llm = _CapturingStubLLM(
+        ComplianceVerdict(
+            recommended_decision="ESCALATE_SAR",
+            confidence=0.95,
+            cited_policy_ids=["AML-2.1"],
+            rationale="Structuring detected.",
+        )
+    )
+    graph = build_compliance_graph(repo=repo, retriever=retriever, checkpointer=MemorySaver())
+    app.state.repo = repo
+    app.state.graph = graph
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        with patch("app.agent.graph._get_llm", return_value=stub_llm):
+            inv = await client.post(f"/investigate/{ALERT_ID}")
+            assert inv.status_code == 200
+
+        task1 = asyncio.create_task(
+            client.post(
+                f"/cases/{CASE_ID}/decide",
+                json={"decision": "FREEZE_ACCOUNT", "reviewed_by": "officer:alice"},
+            )
+        )
+        await req1_in_commit.wait()
+
+        task2 = asyncio.create_task(
+            client.post(
+                f"/cases/{CASE_ID}/decide",
+                json={"decision": "DISMISSED", "reviewed_by": "officer:bob"},
+            )
+        )
+        await asyncio.sleep(0.05)
+        allow_req1_finish.set()
+
+        res1, res2 = await asyncio.gather(task1, task2)
+
+    assert res1.status_code == 200
+    assert res2.status_code == 409
+    commit = res1.json()["commit_result"]
+    assert commit["decision"] == "FREEZE_ACCOUNT"
+    assert commit["reviewed_by"] == "officer:alice"
+
+
+@pytest.mark.asyncio
+async def test_postgres_for_update_prevents_concurrent_double_commit() -> None:
+    """Real PostgreSQL row-lock test; uses only FINGUARD_TEST_DATABASE_URL ending in _test."""
+    test_dsn = os.getenv("FINGUARD_TEST_DATABASE_URL", "").strip()
+    if not test_dsn:
+        pytest.skip("FINGUARD_TEST_DATABASE_URL is not set")
+
+    db_name = urlparse(test_dsn).path.lstrip("/")
+    if not db_name.endswith("_test"):
+        pytest.fail(f"Refusing to run against non-_test database: {db_name!r}")
+
+    repo = PostgresRepository(dsn=test_dsn)
+    await repo.connect()
+    locker_conn = await asyncpg.connect(test_dsn)
+
+    case_uuid = uuid.uuid4()
+    alert_uuid = uuid.uuid4()
+    tx_uuid = uuid.uuid4()
+    acct_uuid = uuid.uuid4()
+    cust_uuid = uuid.uuid4()
+
+    try:
+        async with locker_conn.transaction():
+            await locker_conn.execute(
+                "INSERT INTO customers (customer_id, full_name, email, country_code) VALUES ($1, 'Race Test', $2, 'GB')",
+                cust_uuid,
+                f"race-{cust_uuid}@example.com",
+            )
+            await locker_conn.execute(
+                "INSERT INTO accounts (account_id, customer_id, iban) VALUES ($1, $2, $3)",
+                acct_uuid,
+                cust_uuid,
+                f"GB{str(acct_uuid).replace('-', '')[:18]}",
+            )
+            await locker_conn.execute(
+                "INSERT INTO transactions (tx_id, account_id, amount_minor, direction, status) VALUES ($1, $2, 950000, 'DEBIT', 'FLAGGED')",
+                tx_uuid,
+                acct_uuid,
+            )
+            await locker_conn.execute(
+                "INSERT INTO risk_alerts (alert_id, tx_id, account_id, rule_code, severity) VALUES ($1, $2, $3, 'STRUCTURING_48H', 'CRITICAL')",
+                alert_uuid,
+                tx_uuid,
+                acct_uuid,
+            )
+            await locker_conn.execute(
+                "INSERT INTO compliance_cases (case_id, alert_id, langgraph_thread_id, decision) VALUES ($1, $2, $3, 'PENDING_HUMAN_REVIEW')",
+                case_uuid,
+                alert_uuid,
+                f"thread-{case_uuid}",
+            )
+
+        # Deterministic race: Conn 1 locks row with FOR UPDATE while Conn 2 calls commit_case_decision
+        lock_acquired = asyncio.Event()
+
+        async def first_tx_winner() -> None:
+            async with locker_conn.transaction():
+                await locker_conn.fetchrow(
+                    "SELECT case_id FROM compliance_cases WHERE case_id = $1 FOR UPDATE",
+                    case_uuid,
+                )
+                lock_acquired.set()
+                await asyncio.sleep(0.15)
+                await locker_conn.execute(
+                    "UPDATE compliance_cases SET decision = 'FREEZE_ACCOUNT', reviewed_by = 'officer:alice' WHERE case_id = $1",
+                    case_uuid,
+                )
+
+        async def second_tx_loser() -> None:
+            await lock_acquired.wait()
+            await repo.commit_case_decision(case_uuid, "DISMISSED", "officer:bob")
+
+        winner_task = asyncio.create_task(first_tx_winner())
+        loser_task = asyncio.create_task(second_tx_loser())
+
+        await winner_task
+        with pytest.raises(CaseAlreadyDecidedError):
+            await loser_task
+
+        row = await locker_conn.fetchrow(
+            "SELECT decision::text, reviewed_by FROM compliance_cases WHERE case_id = $1",
+            case_uuid,
+        )
+        assert row["decision"] == "FREEZE_ACCOUNT"
+        assert row["reviewed_by"] == "officer:alice"
+
+        with pytest.raises(CaseAlreadyDecidedError):
+            await repo.save_agent_proposal(case_uuid, "Reopen attempt", 0.5, ["AML-2.1"])
+    finally:
+        await locker_conn.close()
+        await repo.close()
 
 
 # =============================================================================

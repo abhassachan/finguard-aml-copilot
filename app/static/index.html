@@ -155,7 +155,7 @@
 
   <script>
     let activeCaseId = null;
-    let activeSource = null;
+    let activeAbortController = null;
 
     const ALLOWED_SEVERITIES = new Set(["CRITICAL", "HIGH", "MEDIUM", "LOW"]);
 
@@ -207,9 +207,10 @@
       }
     }
 
-    function startStream(alertId, caseId) {
-      if (activeSource) activeSource.close();
+    async function startStream(alertId, caseId) {
+      if (activeAbortController) activeAbortController.abort();
       activeCaseId = caseId;
+      activeAbortController = new AbortController();
 
       const streamEl = document.getElementById("stream-log");
       const verdictEl = document.getElementById("verdict-box");
@@ -218,29 +219,54 @@
       waiting.style.color = "var(--muted)";
       verdictEl.replaceChildren(waiting);
 
-      const source = new EventSource(`/investigate/${encodeURIComponent(alertId)}/stream`);
-      activeSource = source;
-
-      source.onmessage = (e) => {
-        const event = JSON.parse(e.data);
-        if (event.node === "__interrupt__") {
-          source.close();
-          renderHitlControls();
+      try {
+        const res = await fetch(`/investigate/${encodeURIComponent(alertId)}/stream`, {
+          signal: activeAbortController.signal,
+        });
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          const msg = errBody.detail || res.statusText || `HTTP ${res.status}`;
+          const errCard = el("div", "case-card");
+          errCard.style.borderColor = "var(--danger)";
+          errCard.append(el("strong", null, "Investigation refused:"), " ", msg);
+          verdictEl.replaceChildren(errCard);
           return;
         }
-        const card = el("div", "step");
-        card.appendChild(el("div", "step-title", `Node: ${event.node}`));
-        card.appendChild(el("pre", null, JSON.stringify(event.data, null, 2)));
-        streamEl.appendChild(card);
 
-        if (event.node === "synthesize_verdict" && event.data?.verdict) {
-          renderVerdict(event.data.verdict);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() || "";
+          for (const frame of frames) {
+            const line = frame.split("\n").find((l) => l.startsWith("data: "));
+            if (!line) continue;
+            const event = JSON.parse(line.slice(6));
+            if (event.node === "__interrupt__") {
+              renderHitlControls();
+              return;
+            }
+            const card = el("div", "step");
+            card.appendChild(el("div", "step-title", `Node: ${event.node}`));
+            card.appendChild(el("pre", null, JSON.stringify(event.data, null, 2)));
+            streamEl.appendChild(card);
+
+            if (event.node === "synthesize_verdict" && event.data?.verdict) {
+              renderVerdict(event.data.verdict);
+            }
+          }
         }
-      };
-
-      source.onerror = () => {
-        source.close();
-      };
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          const errP = el("p", null, `Stream error: ${err}`);
+          errP.style.color = "var(--danger)";
+          verdictEl.replaceChildren(errP);
+        }
+      }
     }
 
     function renderVerdict(v) {
@@ -309,9 +335,15 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ decision, reviewed_by: reviewedBy }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       const card = el("div", "case-card");
       card.style.marginTop = "10px";
+      if (!res.ok) {
+        card.style.borderColor = "var(--danger)";
+        card.append(el("strong", null, "Decision rejected:"), " ", String(data.detail || res.statusText || `HTTP ${res.status}`));
+        document.getElementById("verdict-box").appendChild(card);
+        return;
+      }
       card.style.borderColor = "var(--ok)";
       card.append(el("strong", null, "Committed:"), " ", String(data.commit_result?.decision || decision));
       document.getElementById("verdict-box").appendChild(card);
