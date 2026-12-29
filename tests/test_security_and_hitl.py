@@ -16,12 +16,13 @@ from uuid import UUID
 import asyncpg
 import httpx
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.agent.graph import build_compliance_graph
 from app.agent.state import ComplianceVerdict, RetrievalGrade
-from app.api.main import STATIC_INDEX, app
+from app.api.main import STATIC_INDEX, app, require_officer
 from app.config import settings
 from app.db.repository import CaseAlreadyDecidedError, PostgresRepository
 from app.rag.retriever import RetrievedClause
@@ -365,12 +366,8 @@ def test_dashboard_escapes_html_for_sinks() -> None:
 # =============================================================================
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="POST /cases/{case_id}/decide has no authentication check and returns 200 without credentials",
-)
-def test_decide_requires_authentication() -> None:
+def test_decide_requires_authentication(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "officer_api_keys", "jane-tok=officer:jane.doe")
     repo = _make_repo(BASE_ALERT_CTX, BASE_RISK_TXS, BASE_STRUCTURING)
     repo.list_cases = AsyncMock(
         return_value=[{"case_id": CASE_ID, "langgraph_thread_id": "thread-auth-1", "decision": "OPEN"}]
@@ -378,20 +375,66 @@ def test_decide_requires_authentication() -> None:
     mock_graph = MagicMock()
     mock_graph.aget_state = AsyncMock(return_value=SimpleNamespace(next=("commit_decision",)))
     mock_graph.aupdate_state = AsyncMock(return_value=None)
-    mock_graph.ainvoke = AsyncMock(return_value={"commit_result": {"decision": "MONITOR"}})
+    mock_graph.ainvoke = AsyncMock(return_value={"commit_result": {"decision": "MONITOR", "reviewed_by": "officer:jane.doe"}})
 
     app.state.repo = repo
     app.state.graph = mock_graph
 
     client = TestClient(app, raise_server_exceptions=False)
+    missing = client.post(f"/cases/{CASE_ID}/decide", json={"decision": "MONITOR"})
+    assert missing.status_code == 401
+
+    wrong = client.post(
+        f"/cases/{CASE_ID}/decide",
+        headers={"X-API-Key": "wrong-key"},
+        json={"decision": "MONITOR"},
+    )
+    assert wrong.status_code == 401
+
+    valid = client.post(
+        f"/cases/{CASE_ID}/decide",
+        headers={"X-API-Key": "jane-tok"},
+        json={"decision": "MONITOR"},
+    )
+    assert valid.status_code == 200
+    mock_graph.aupdate_state.assert_awaited_once_with(
+        {"configurable": {"thread_id": "thread-auth-1"}},
+        {"human_decision": "MONITOR", "reviewed_by": "officer:jane.doe"},
+    )
+
+
+def test_decide_rejects_reviewed_by_in_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "officer_api_keys", "jane-tok=officer:jane.doe")
+    client = TestClient(app, raise_server_exceptions=False)
     res = client.post(
         f"/cases/{CASE_ID}/decide",
-        json={"decision": "MONITOR", "reviewed_by": "officer:jane.doe"},
+        headers={"X-API-Key": "jane-tok"},
+        json={"decision": "MONITOR", "reviewed_by": "officer:spoofed"},
     )
-    assert res.status_code in (401, 403), f"Expected 401/403 without auth, got {res.status_code}"
+    assert res.status_code == 422
 
 
-def test_decide_before_investigation_rejected() -> None:
+def test_decide_non_ascii_api_key_returns_401(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "officer_api_keys", "jane-tok=officer:jane.doe")
+    with pytest.raises(HTTPException) as exc:
+        require_officer(x_api_key="officer-é-🔑")
+    assert exc.value.status_code == 401
+
+
+@pytest.mark.parametrize("raw_keys", ["", "   ", "=officer:jane.doe,badtoken=,noequals"])
+def test_decide_empty_or_malformed_officer_keys_rejects_all(
+    monkeypatch: pytest.MonkeyPatch, raw_keys: str
+) -> None:
+    monkeypatch.setattr(settings, "officer_api_keys", raw_keys)
+    client = TestClient(app, raise_server_exceptions=False)
+    for candidate in ("", "badtoken", "jane-tok"):
+        headers = {"X-API-Key": candidate} if candidate else {}
+        res = client.post(f"/cases/{CASE_ID}/decide", headers=headers, json={"decision": "MONITOR"})
+        assert res.status_code == 401
+
+
+def test_decide_before_investigation_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "officer_api_keys", "jane-tok=officer:jane.doe")
     repo = _make_repo(BASE_ALERT_CTX, BASE_RISK_TXS, BASE_STRUCTURING)
     repo.list_cases = AsyncMock(
         return_value=[{"case_id": CASE_ID, "langgraph_thread_id": "thread-never-investigated", "decision": "OPEN"}]
@@ -405,12 +448,14 @@ def test_decide_before_investigation_rejected() -> None:
     client = TestClient(app, raise_server_exceptions=False)
     res = client.post(
         f"/cases/{CASE_ID}/decide",
-        json={"decision": "MONITOR", "reviewed_by": "officer:jane.doe"},
+        headers={"X-API-Key": "jane-tok"},
+        json={"decision": "MONITOR"},
     )
     assert res.status_code == 409, f"Expected 409 before investigation, got {res.status_code}"
 
 
-def test_decide_twice_rejected() -> None:
+def test_decide_twice_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "officer_api_keys", "jane-tok=officer:jane.doe")
     repo = _make_repo(BASE_ALERT_CTX, BASE_RISK_TXS, BASE_STRUCTURING)
     thread_id = BASE_ALERT_CTX["langgraph_thread_id"]
     repo.list_cases = AsyncMock(
@@ -440,13 +485,15 @@ def test_decide_twice_rejected() -> None:
 
     first = client.post(
         f"/cases/{CASE_ID}/decide",
-        json={"decision": "ESCALATE_SAR", "reviewed_by": "officer:jane.doe"},
+        headers={"X-API-Key": "jane-tok"},
+        json={"decision": "ESCALATE_SAR"},
     )
     assert first.status_code == 200
 
     second = client.post(
         f"/cases/{CASE_ID}/decide",
-        json={"decision": "DISMISSED", "reviewed_by": "officer:jane.doe"},
+        headers={"X-API-Key": "jane-tok"},
+        json={"decision": "DISMISSED"},
     )
     assert second.status_code == 409, f"Expected 409 on second decision, got {second.status_code}"
 
@@ -472,8 +519,11 @@ def test_investigate_and_stream_reject_decided_case_409() -> None:
 
 
 @pytest.mark.asyncio
-async def test_concurrent_decide_requests_preserve_winner_decision_and_reviewer() -> None:
+async def test_concurrent_decide_requests_preserve_winner_decision_and_reviewer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Deterministic race: Request 1 is in progress inside /decide lock when Request 2 arrives."""
+    monkeypatch.setattr(settings, "officer_api_keys", "alice-tok=officer:alice,bob-tok=officer:bob")
     current_decision = "PENDING_HUMAN_REVIEW"
     req1_in_commit = asyncio.Event()
     allow_req1_finish = asyncio.Event()
@@ -516,7 +566,8 @@ async def test_concurrent_decide_requests_preserve_winner_decision_and_reviewer(
         task1 = asyncio.create_task(
             client.post(
                 f"/cases/{CASE_ID}/decide",
-                json={"decision": "FREEZE_ACCOUNT", "reviewed_by": "officer:alice"},
+                headers={"X-API-Key": "alice-tok"},
+                json={"decision": "FREEZE_ACCOUNT"},
             )
         )
         await req1_in_commit.wait()
@@ -524,7 +575,8 @@ async def test_concurrent_decide_requests_preserve_winner_decision_and_reviewer(
         task2 = asyncio.create_task(
             client.post(
                 f"/cases/{CASE_ID}/decide",
-                json={"decision": "DISMISSED", "reviewed_by": "officer:bob"},
+                headers={"X-API-Key": "bob-tok"},
+                json={"decision": "DISMISSED"},
             )
         )
         await asyncio.sleep(0.05)

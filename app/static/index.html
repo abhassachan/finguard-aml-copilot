@@ -306,10 +306,10 @@
       box.appendChild(el("strong", null, "Human-in-the-Loop Approval Required"));
 
       const input = el("input");
-      input.id = "reviewer-input";
-      input.type = "text";
-      input.value = "officer:jane.doe";
-      input.placeholder = "Reviewer ID";
+      input.id = "officer-key-input";
+      input.type = "password";
+      input.value = sessionStorage.getItem("finguard_officer_key") || "";
+      input.placeholder = "Enter Officer API Key";
       box.appendChild(input);
 
       const btnGroup = el("div", "btn-group");
@@ -329,11 +329,15 @@
     }
 
     async function commitDecision(decision) {
-      const reviewedBy = document.getElementById("reviewer-input").value || "officer:unknown";
+      const apiKey = (document.getElementById("officer-key-input").value || "").trim();
+      if (apiKey) sessionStorage.setItem("finguard_officer_key", apiKey);
       const res = await fetch(`/cases/${encodeURIComponent(activeCaseId)}/decide`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ decision, reviewed_by: reviewedBy }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-Key": apiKey,
+        },
+        body: JSON.stringify({ decision }),
       });
       const data = await res.json().catch(() => ({}));
       const card = el("div", "case-card");

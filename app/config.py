@@ -24,5 +24,8 @@ class Settings(BaseSettings):
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
 
+    # Per-officer API keys for POST /cases/{case_id}/decide (comma-separated token=officer_id)
+    officer_api_keys: str = ""
+
 
 settings = Settings()

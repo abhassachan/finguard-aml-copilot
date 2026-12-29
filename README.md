@@ -21,6 +21,8 @@ FinGuard is an industrial-grade FinTech compliance investigation system combinin
 ```bash
 # 1. Configure environment
 cp .env.example .env
+# Set OFFICER_API_KEYS in .env (comma-separated token=officer_id pairs) before using /decide:
+# OFFICER_API_KEYS=<strong-random-token>=officer:jane.doe,<another-token>=officer:alice
 
 # 2. Start PostgreSQL & Qdrant (Docker)
 docker compose up -d

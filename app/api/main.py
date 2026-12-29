@@ -5,15 +5,16 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict
 from contextlib import asynccontextmanager
+import hmac
 import json
 from pathlib import Path
 from typing import AsyncIterator, Literal
 from uuid import UUID
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from app.agent.graph import build_compliance_graph
 from app.config import settings
@@ -29,9 +30,41 @@ def _get_case_lock(case_id: UUID) -> asyncio.Lock:
     return _case_locks[(id(asyncio.get_running_loop()), str(case_id))]
 
 
+def _parse_officer_keys(raw: str) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    for entry in raw.split(","):
+        item = entry.strip()
+        if "=" not in item:
+            continue
+        token, officer_id = item.split("=", 1)
+        token = token.strip()
+        officer_id = officer_id.strip()
+        if not token or not officer_id:
+            continue
+        mapping[token] = officer_id
+    return mapping
+
+
+def require_officer(
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+) -> str:
+    keys = _parse_officer_keys(settings.officer_api_keys)
+    if not keys or not x_api_key:
+        raise HTTPException(status_code=401, detail="Invalid or missing officer API key")
+
+    provided = x_api_key.encode("utf-8")
+    matched_officer: str | None = None
+    for token, officer_id in keys.items():
+        if hmac.compare_digest(provided, token.encode("utf-8")):
+            matched_officer = officer_id
+    if matched_officer is None:
+        raise HTTPException(status_code=401, detail="Invalid or missing officer API key")
+    return matched_officer
+
+
 class DecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     decision: Literal["DISMISSED", "MONITOR", "FREEZE_ACCOUNT", "ESCALATE_SAR"]
-    reviewed_by: str
 
 
 @asynccontextmanager
@@ -129,7 +162,11 @@ async def stream_investigation(alert_id: UUID):
 
 
 @app.post("/cases/{case_id}/decide")
-async def submit_decision(case_id: UUID, body: DecisionRequest):
+async def submit_decision(
+    case_id: UUID,
+    body: DecisionRequest,
+    officer_id: str = Depends(require_officer),
+):
     async with _get_case_lock(case_id):
         cases = await app.state.repo.list_cases()
         target = next((c for c in cases if c["case_id"] == str(case_id)), None)
@@ -145,7 +182,7 @@ async def submit_decision(case_id: UUID, body: DecisionRequest):
 
         await app.state.graph.aupdate_state(
             config,
-            {"human_decision": body.decision, "reviewed_by": body.reviewed_by},
+            {"human_decision": body.decision, "reviewed_by": officer_id},
         )
         try:
             final_state = await app.state.graph.ainvoke(None, config=config)
