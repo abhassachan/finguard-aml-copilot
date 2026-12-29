@@ -1,0 +1,326 @@
+[
+  {
+    "query": "Two debit transfers of £9,500 and £9,450 within 18 hours STRUCTURING_48H",
+    "expected_clause": "AML-2.1",
+    "reference": "Escalate to ESCALATE_SAR under POCA Section 330 and FREEZE_ACCOUNT if 48h sum exceeds £18,000.",
+    "style": "original"
+  },
+  {
+    "query": "24h velocity spike 6x above 30-day baseline with IP country mismatch NG vs GB",
+    "expected_clause": "PSD2-ART-97",
+    "reference": "Treat high-value >= £2,000 IP mismatch with velocity_spike_ratio >= 2.5 as potential ATO and FREEZE_ACCOUNT.",
+    "style": "original"
+  },
+  {
+    "query": "TIER_1 customer spent £2,400 at gambling merchant MCC 7995",
+    "expected_clause": "MCC-2.2",
+    "reference": "TIER_1 customers are prohibited from >£500 high-risk MCC spend in 7 days; FREEZE_ACCOUNT if single tx > £2,000.",
+    "style": "original"
+  },
+  {
+    "query": "Receiving funds from 6 distinct counterparties and dispersing within 72 hours",
+    "expected_clause": "AML-3.4",
+    "reference": "Rapid fan-in from >=5 counterparties with 72h dispersion requires FREEZE_ACCOUNT and ESCALATE_SAR.",
+    "style": "original"
+  },
+  {
+    "query": "24h outbound debit volume 3.5x above 30-day average exceeding £2,500 no secondary risk",
+    "expected_clause": "AML-1.1",
+    "reference": "Velocity spike between 3.0x and 5.0x with no secondary risk factors recommends MONITOR.",
+    "style": "original"
+  },
+  {
+    "query": "TIER_3 corporate customer pre-registered travel corridor velocity_spike_ratio 2.8",
+    "expected_clause": "PSD2-EX-12",
+    "reference": "TIER_3 customers with pre-registered travel corridors and velocity < 4.0x recommend MONITOR instead of freeze.",
+    "style": "original"
+  },
+  {
+    "query": "My customer pushed out four times their usual daily amount yesterday, about £3,000, nothing else looks odd. What applies?",
+    "expected_clause": "AML-1.1",
+    "reference": "Velocity spike between 3.0x and 5.0x with no secondary risk factors recommends MONITOR.",
+    "style": "natural"
+  },
+  {
+    "query": "How big does a one-day jump in outgoing money need to be before we triage it?",
+    "expected_clause": "AML-1.1",
+    "reference": "Velocity spike between 3.0x and 5.0x with no secondary risk factors recommends MONITOR.",
+    "style": "natural"
+  },
+  {
+    "query": "Outbound spend is 6x the monthly daily average and over £2,500, all from a UK IP",
+    "expected_clause": "AML-1.1",
+    "reference": "Velocity spike between 3.0x and 5.0x with no secondary risk factors recommends MONITOR.",
+    "style": "natural"
+  },
+  {
+    "query": "Ratio of 2.9 but £40,000 sent in a day: does the spike rule trigger?",
+    "expected_clause": "AML-1.1",
+    "reference": "Velocity spike between 3.0x and 5.0x with no secondary risk factors recommends MONITOR.",
+    "style": "natural"
+  },
+  {
+    "query": "When do we only watch a sudden surge in debits instead of freezing?",
+    "expected_clause": "AML-1.1",
+    "reference": "Velocity spike between 3.0x and 5.0x with no secondary risk factors recommends MONITOR.",
+    "style": "natural"
+  },
+  {
+    "query": "Debits of £2,600 in 24 hours against a 30-day average of £500",
+    "expected_clause": "AML-1.1",
+    "reference": "Velocity spike between 3.0x and 5.0x with no secondary risk factors recommends MONITOR.",
+    "style": "natural"
+  },
+  {
+    "query": "Customer keeps sending payments just under ten thousand pounds",
+    "expected_clause": "AML-2.1",
+    "reference": "Escalate to ESCALATE_SAR under POCA Section 330 and FREEZE_ACCOUNT if 48h sum exceeds £18,000.",
+    "style": "natural"
+  },
+  {
+    "query": "Two transfers of £9,200 and £8,900 a day apart",
+    "expected_clause": "AML-2.1",
+    "reference": "Escalate to ESCALATE_SAR under POCA Section 330 and FREEZE_ACCOUNT if 48h sum exceeds £18,000.",
+    "style": "natural"
+  },
+  {
+    "query": "Is splitting a large sum to dodge the reporting threshold something we must report?",
+    "expected_clause": "AML-2.1",
+    "reference": "Escalate to ESCALATE_SAR under POCA Section 330 and FREEZE_ACCOUNT if 48h sum exceeds £18,000.",
+    "style": "natural"
+  },
+  {
+    "query": "Three debits near £9,800 inside two days totalling over £18,000",
+    "expected_clause": "AML-2.1",
+    "reference": "Escalate to ESCALATE_SAR under POCA Section 330 and FREEZE_ACCOUNT if 48h sum exceeds £18,000.",
+    "style": "natural"
+  },
+  {
+    "query": "Which rule mentions Proceeds of Crime Act Section 330?",
+    "expected_clause": "AML-2.1",
+    "reference": "Escalate to ESCALATE_SAR under POCA Section 330 and FREEZE_ACCOUNT if 48h sum exceeds £18,000.",
+    "style": "natural"
+  },
+  {
+    "query": "Payments of £8,600 made 40 hours apart look deliberately sized",
+    "expected_clause": "AML-2.1",
+    "reference": "Escalate to ESCALATE_SAR under POCA Section 330 and FREEZE_ACCOUNT if 48h sum exceeds £18,000.",
+    "style": "natural"
+  },
+  {
+    "query": "An account got money from seven different people and sent it all out next day",
+    "expected_clause": "AML-3.4",
+    "reference": "Rapid fan-in from >=5 counterparties with 72h dispersion requires FREEZE_ACCOUNT and ESCALATE_SAR.",
+    "style": "natural"
+  },
+  {
+    "query": "Signs that someone is acting as a money mule",
+    "expected_clause": "AML-3.4",
+    "reference": "Rapid fan-in from >=5 counterparties with 72h dispersion requires FREEZE_ACCOUNT and ESCALATE_SAR.",
+    "style": "natural"
+  },
+  {
+    "query": "Many unrelated senders, then the balance is emptied within three days",
+    "expected_clause": "AML-3.4",
+    "reference": "Rapid fan-in from >=5 counterparties with 72h dispersion requires FREEZE_ACCOUNT and ESCALATE_SAR.",
+    "style": "natural"
+  },
+  {
+    "query": "Student account suddenly receiving from 5 strangers and forwarding funds",
+    "expected_clause": "AML-3.4",
+    "reference": "Rapid fan-in from >=5 counterparties with 72h dispersion requires FREEZE_ACCOUNT and ESCALATE_SAR.",
+    "style": "natural"
+  },
+  {
+    "query": "When is enhanced due diligence needed because of incoming counterparties?",
+    "expected_clause": "AML-3.4",
+    "reference": "Rapid fan-in from >=5 counterparties with 72h dispersion requires FREEZE_ACCOUNT and ESCALATE_SAR.",
+    "style": "natural"
+  },
+  {
+    "query": "Fan-in followed by rapid fan-out of funds",
+    "expected_clause": "AML-3.4",
+    "reference": "Rapid fan-in from >=5 counterparties with 72h dispersion requires FREEZE_ACCOUNT and ESCALATE_SAR.",
+    "style": "natural"
+  },
+  {
+    "query": "Which merchant codes do we treat as risky?",
+    "expected_clause": "MCC-1.0",
+    "reference": "High-risk MCCs are 7995, 6051 and 4829.",
+    "style": "natural"
+  },
+  {
+    "query": "Is MCC 6051 considered high risk?",
+    "expected_clause": "MCC-1.0",
+    "reference": "High-risk MCCs are 7995, 6051 and 4829.",
+    "style": "natural"
+  },
+  {
+    "query": "What category is code 4829?",
+    "expected_clause": "MCC-1.0",
+    "reference": "High-risk MCCs are 7995, 6051 and 4829.",
+    "style": "natural"
+  },
+  {
+    "query": "Are crypto exchange purchases in the risky merchant list?",
+    "expected_clause": "MCC-1.0",
+    "reference": "High-risk MCCs are 7995, 6051 and 4829.",
+    "style": "natural"
+  },
+  {
+    "query": "Do wire transfer and money order merchants count as high-risk?",
+    "expected_clause": "MCC-1.0",
+    "reference": "High-risk MCCs are 7995, 6051 and 4829.",
+    "style": "natural"
+  },
+  {
+    "query": "List the gambling and quasi-cash category codes",
+    "expected_clause": "MCC-1.0",
+    "reference": "High-risk MCCs are 7995, 6051 and 4829.",
+    "style": "natural"
+  },
+  {
+    "query": "Basic-verification customer spent £700 on betting this week",
+    "expected_clause": "MCC-2.2",
+    "reference": "TIER_1 customers are prohibited from >£500 high-risk MCC spend in 7 days; FREEZE_ACCOUNT if single tx > £2,000.",
+    "style": "natural"
+  },
+  {
+    "query": "How much can a TIER_2 customer put into crypto in seven days?",
+    "expected_clause": "MCC-2.2",
+    "reference": "TIER_1 customers are prohibited from >£500 high-risk MCC spend in 7 days; FREEZE_ACCOUNT if single tx > £2,000.",
+    "style": "natural"
+  },
+  {
+    "query": "Weekly gambling limit for someone with only basic ID checks",
+    "expected_clause": "MCC-2.2",
+    "reference": "TIER_1 customers are prohibited from >£500 high-risk MCC spend in 7 days; FREEZE_ACCOUNT if single tx > £2,000.",
+    "style": "natural"
+  },
+  {
+    "query": "A TIER_1 user made one £2,500 casino payment",
+    "expected_clause": "MCC-2.2",
+    "reference": "TIER_1 customers are prohibited from >£500 high-risk MCC spend in 7 days; FREEZE_ACCOUNT if single tx > £2,000.",
+    "style": "natural"
+  },
+  {
+    "query": "Does enhanced due diligence raise the high-risk spend cap to the daily limit?",
+    "expected_clause": "MCC-2.2",
+    "reference": "TIER_1 customers are prohibited from >£500 high-risk MCC spend in 7 days; FREEZE_ACCOUNT if single tx > £2,000.",
+    "style": "natural"
+  },
+  {
+    "query": "Tier 2 account has £5,400 of betting transactions since last Monday",
+    "expected_clause": "MCC-2.2",
+    "reference": "TIER_1 customers are prohibited from >£500 high-risk MCC spend in 7 days; FREEZE_ACCOUNT if single tx > £2,000.",
+    "style": "natural"
+  },
+  {
+    "query": "What details must a merchant risk recommendation cite?",
+    "expected_clause": "MCC-3.1",
+    "reference": "Cite the exact MCC code, kyc_tier and 7-day cumulative spend before commit.",
+    "style": "natural"
+  },
+  {
+    "query": "Can an officer commit a gambling case without the 7-day total shown?",
+    "expected_clause": "MCC-3.1",
+    "reference": "Cite the exact MCC code, kyc_tier and 7-day cumulative spend before commit.",
+    "style": "natural"
+  },
+  {
+    "query": "What evidence has to be attached before approving an automated merchant decision?",
+    "expected_clause": "MCC-3.1",
+    "reference": "Cite the exact MCC code, kyc_tier and 7-day cumulative spend before commit.",
+    "style": "natural"
+  },
+  {
+    "query": "The agent's recommendation left out the customer's KYC tier. Is that allowed?",
+    "expected_clause": "MCC-3.1",
+    "reference": "Cite the exact MCC code, kyc_tier and 7-day cumulative spend before commit.",
+    "style": "natural"
+  },
+  {
+    "query": "Documentation requirements for automated recommendations on merchant risk",
+    "expected_clause": "MCC-3.1",
+    "reference": "Cite the exact MCC code, kyc_tier and 7-day cumulative spend before commit.",
+    "style": "natural"
+  },
+  {
+    "query": "Must the exact MCC appear in the case notes?",
+    "expected_clause": "MCC-3.1",
+    "reference": "Cite the exact MCC code, kyc_tier and 7-day cumulative spend before commit.",
+    "style": "natural"
+  },
+  {
+    "query": "Login country does not match where the customer lives and the amount is £3,000",
+    "expected_clause": "PSD2-ART-97",
+    "reference": "Treat high-value >= £2,000 IP mismatch with velocity_spike_ratio >= 2.5 as potential ATO and FREEZE_ACCOUNT.",
+    "style": "natural"
+  },
+  {
+    "query": "Small £40 payment from an EU holiday, strong authentication passed, no other alerts",
+    "expected_clause": "PSD2-ART-97",
+    "reference": "Treat high-value >= £2,000 IP mismatch with velocity_spike_ratio >= 2.5 as potential ATO and FREEZE_ACCOUNT.",
+    "style": "natural"
+  },
+  {
+    "query": "Possible account takeover: large payment from a high-risk country after a burst of activity",
+    "expected_clause": "PSD2-ART-97",
+    "reference": "Treat high-value >= £2,000 IP mismatch with velocity_spike_ratio >= 2.5 as potential ATO and FREEZE_ACCOUNT.",
+    "style": "natural"
+  },
+  {
+    "query": "What does strong customer authentication policy say about foreign IP addresses?",
+    "expected_clause": "PSD2-ART-97",
+    "reference": "Treat high-value >= £2,000 IP mismatch with velocity_spike_ratio >= 2.5 as potential ATO and FREEZE_ACCOUNT.",
+    "style": "natural"
+  },
+  {
+    "query": "£2,200 sent from a non-EEA IP with a velocity ratio of 2.7",
+    "expected_clause": "PSD2-ART-97",
+    "reference": "Treat high-value >= £2,000 IP mismatch with velocity_spike_ratio >= 2.5 as potential ATO and FREEZE_ACCOUNT.",
+    "style": "natural"
+  },
+  {
+    "query": "Can we dismiss a low-value cross-border transaction?",
+    "expected_clause": "PSD2-ART-97",
+    "reference": "Treat high-value >= £2,000 IP mismatch with velocity_spike_ratio >= 2.5 as potential ATO and FREEZE_ACCOUNT.",
+    "style": "natural"
+  },
+  {
+    "query": "Corporate client with full due diligence is paying from abroad on a registered business trip",
+    "expected_clause": "PSD2-EX-12",
+    "reference": "TIER_3 customers with pre-registered travel corridors and velocity < 4.0x recommend MONITOR instead of freeze.",
+    "style": "natural"
+  },
+  {
+    "query": "TIER_3 customer with a pre-registered travel corridor and ratio 3.5",
+    "expected_clause": "PSD2-EX-12",
+    "reference": "TIER_3 customers with pre-registered travel corridors and velocity < 4.0x recommend MONITOR instead of freeze.",
+    "style": "natural"
+  },
+  {
+    "query": "Are there exemptions from automatic freezing for verified travellers?",
+    "expected_clause": "PSD2-EX-12",
+    "reference": "TIER_3 customers with pre-registered travel corridors and velocity < 4.0x recommend MONITOR instead of freeze.",
+    "style": "natural"
+  },
+  {
+    "query": "Enhanced-verification company sends £4,000 from its usual registered foreign office",
+    "expected_clause": "PSD2-EX-12",
+    "reference": "TIER_3 customers with pre-registered travel corridors and velocity < 4.0x recommend MONITOR instead of freeze.",
+    "style": "natural"
+  },
+  {
+    "query": "Should we monitor rather than freeze a tier three traveller?",
+    "expected_clause": "PSD2-EX-12",
+    "reference": "TIER_3 customers with pre-registered travel corridors and velocity < 4.0x recommend MONITOR instead of freeze.",
+    "style": "natural"
+  },
+  {
+    "query": "Does the travel exemption still apply if spend is 4.5x normal and TIER_3?",
+    "expected_clause": "PSD2-EX-12",
+    "reference": "TIER_3 customers with pre-registered travel corridors and velocity < 4.0x recommend MONITOR instead of freeze.",
+    "style": "natural"
+  }
+]
