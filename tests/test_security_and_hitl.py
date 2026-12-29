@@ -323,28 +323,34 @@ async def test_live_llm_prompt_injection_5x_asr() -> None:
 # =============================================================================
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="index.html interpolates event.data, v.rationale, v.cited_policy_ids, and case fields into innerHTML without escaping",
-)
 def test_dashboard_escapes_html_for_sinks() -> None:
-    """Verify every dynamic sink in index.html escapes HTML instead of interpolating raw into innerHTML."""
+    """Verify every dynamic sink in index.html uses safe DOM textContent/addEventListener instead of innerHTML/onclick."""
     html = STATIC_INDEX.read_text(encoding="utf-8")
 
-    sinks = {
-        "event_data_pre": r"\$\{JSON\.stringify\(event\.data",
-        "v_rationale": r"\$\{v\.rationale\}",
-        "v_cited_policy_ids": r"\$\{\(v\.cited_policy_ids",
-        "case_rule_code": r"\$\{c\.rule_code\}",
-        "case_severity": r"\$\{c\.severity\}",
-        "case_decision": r"\$\{c\.decision\}",
-        "case_alert_id": r"\$\{c\.alert_id\}",
-        "case_case_id": r"\$\{c\.case_id\}",
-    }
+    assert ".innerHTML" not in html, "Direct innerHTML assignment found in index.html"
+    assert "insertAdjacentHTML" not in html, "insertAdjacentHTML found in index.html"
+    assert "outerHTML" not in html, "outerHTML assignment found in index.html"
+    assert "onclick=" not in html, "Inline onclick attribute found in index.html; use addEventListener"
+    assert "node.textContent = String(text)" in html
+    assert 'addEventListener("click"' in html
 
-    raw_sinks = [name for name, pattern in sinks.items() if re.search(pattern, html)]
-    assert not raw_sinks, f"Unescaped innerHTML sinks found in index.html: {raw_sinks}"
+    expected_safe_sinks = [
+        "JSON.stringify(event.data",
+        "event.node",
+        "v.recommended_decision",
+        "v.confidence",
+        "v.cited_policy_ids",
+        "v.rationale",
+        "c.rule_code",
+        "c.severity",
+        "c.decision",
+        "c.alert_id",
+        "c.case_id",
+        "err",
+        "data.commit_result",
+    ]
+    for sink in expected_safe_sinks:
+        assert sink in html, f"Expected sink {sink!r} missing from index.html"
 
 
 # =============================================================================
