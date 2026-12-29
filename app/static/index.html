@@ -157,29 +157,53 @@
     let activeCaseId = null;
     let activeSource = null;
 
+    const ALLOWED_SEVERITIES = new Set(["CRITICAL", "HIGH", "MEDIUM", "LOW"]);
+
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined && text !== null) node.textContent = String(text);
+      return node;
+    }
+
     async function loadCases() {
       const container = document.getElementById("cases-list");
+      container.replaceChildren();
       try {
         const res = await fetch("/cases");
         const cases = await res.json();
         if (!cases.length) {
-          container.innerHTML = "<p style='color:var(--muted)'>No cases found.</p>";
+          const empty = el("p", null, "No cases found.");
+          empty.style.color = "var(--muted)";
+          container.appendChild(empty);
           return;
         }
-        container.innerHTML = cases.map(c => `
-          <div class="case-card">
-            <div class="row">
-              <strong>${c.rule_code}</strong>
-              <span class="badge ${c.severity}">${c.severity}</span>
-            </div>
-            <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
-              Decision: <strong>${c.decision}</strong>
-            </div>
-            <button onclick="startStream('${c.alert_id}', '${c.case_id}')">Investigate</button>
-          </div>
-        `).join("");
+        for (const c of cases) {
+          const card = el("div", "case-card");
+
+          const row = el("div", "row");
+          row.appendChild(el("strong", null, c.rule_code));
+          const sevClass = ALLOWED_SEVERITIES.has(c.severity) ? c.severity : "LOW";
+          row.appendChild(el("span", `badge ${sevClass}`, c.severity));
+          card.appendChild(row);
+
+          const meta = el("div");
+          meta.style.fontSize = "12px";
+          meta.style.color = "var(--muted)";
+          meta.style.marginBottom = "8px";
+          meta.append("Decision: ", el("strong", null, c.decision));
+          card.appendChild(meta);
+
+          const btn = el("button", null, "Investigate");
+          btn.addEventListener("click", () => startStream(c.alert_id, c.case_id));
+          card.appendChild(btn);
+
+          container.appendChild(card);
+        }
       } catch (err) {
-        container.innerHTML = `<p style='color:var(--danger)'>Failed to load cases: ${err}</p>`;
+        const errP = el("p", null, `Failed to load cases: ${err}`);
+        errP.style.color = "var(--danger)";
+        container.appendChild(errP);
       }
     }
 
@@ -189,10 +213,12 @@
 
       const streamEl = document.getElementById("stream-log");
       const verdictEl = document.getElementById("verdict-box");
-      streamEl.innerHTML = "";
-      verdictEl.innerHTML = "<p style='color:var(--muted)'>Investigating...</p>";
+      streamEl.replaceChildren();
+      const waiting = el("p", null, "Investigating...");
+      waiting.style.color = "var(--muted)";
+      verdictEl.replaceChildren(waiting);
 
-      const source = new EventSource(`/investigate/${alertId}/stream`);
+      const source = new EventSource(`/investigate/${encodeURIComponent(alertId)}/stream`);
       activeSource = source;
 
       source.onmessage = (e) => {
@@ -202,12 +228,9 @@
           renderHitlControls();
           return;
         }
-        const card = document.createElement("div");
-        card.className = "step";
-        card.innerHTML = `
-          <div class="step-title">Node: ${event.node}</div>
-          <pre>${JSON.stringify(event.data, null, 2)}</pre>
-        `;
+        const card = el("div", "step");
+        card.appendChild(el("div", "step-title", `Node: ${event.node}`));
+        card.appendChild(el("pre", null, JSON.stringify(event.data, null, 2)));
         streamEl.appendChild(card);
 
         if (event.node === "synthesize_verdict" && event.data?.verdict) {
@@ -221,46 +244,77 @@
     }
 
     function renderVerdict(v) {
-      document.getElementById("verdict-box").innerHTML = `
-        <div class="case-card">
-          <div><strong>Recommended:</strong> ${v.recommended_decision}</div>
-          <div><strong>Confidence:</strong> ${(v.confidence * 100).toFixed(1)}%</div>
-          <div><strong>Cited Policies:</strong> ${(v.cited_policy_ids || []).join(", ")}</div>
-          <p style="font-size:12px;line-height:1.5;margin-top:8px;">${v.rationale}</p>
-        </div>
-        <div id="hitl-slot"></div>
-      `;
+      const verdictEl = document.getElementById("verdict-box");
+      verdictEl.replaceChildren();
+
+      const card = el("div", "case-card");
+
+      const recRow = el("div");
+      recRow.append(el("strong", null, "Recommended:"), " ", String(v.recommended_decision ?? ""));
+      card.appendChild(recRow);
+
+      const confRow = el("div");
+      const pct = Number.isFinite(Number(v.confidence)) ? (Number(v.confidence) * 100).toFixed(1) : "0.0";
+      confRow.append(el("strong", null, "Confidence:"), ` ${pct}%`);
+      card.appendChild(confRow);
+
+      const polRow = el("div");
+      polRow.append(el("strong", null, "Cited Policies:"), " ", (v.cited_policy_ids || []).join(", "));
+      card.appendChild(polRow);
+
+      const rationaleP = el("p", null, v.rationale ?? "");
+      rationaleP.style.fontSize = "12px";
+      rationaleP.style.lineHeight = "1.5";
+      rationaleP.style.marginTop = "8px";
+      card.appendChild(rationaleP);
+
+      verdictEl.appendChild(card);
+      verdictEl.appendChild(el("div")).id = "hitl-slot";
     }
 
     function renderHitlControls() {
       const slot = document.getElementById("hitl-slot") || document.getElementById("verdict-box");
-      slot.innerHTML = `
-        <div class="hitl-box">
-          <strong>Human-in-the-Loop Approval Required</strong>
-          <input id="reviewer-input" type="text" value="officer:jane.doe" placeholder="Reviewer ID" />
-          <div class="btn-group">
-            <button class="danger" onclick="commitDecision('FREEZE_ACCOUNT')">Freeze Account</button>
-            <button class="warn" onclick="commitDecision('ESCALATE_SAR')">Escalate SAR</button>
-            <button onclick="commitDecision('MONITOR')">Monitor</button>
-            <button class="ok" onclick="commitDecision('DISMISSED')">Dismiss</button>
-          </div>
-        </div>
-      `;
+      slot.replaceChildren();
+
+      const box = el("div", "hitl-box");
+      box.appendChild(el("strong", null, "Human-in-the-Loop Approval Required"));
+
+      const input = el("input");
+      input.id = "reviewer-input";
+      input.type = "text";
+      input.value = "officer:jane.doe";
+      input.placeholder = "Reviewer ID";
+      box.appendChild(input);
+
+      const btnGroup = el("div", "btn-group");
+      const actions = [
+        ["FREEZE_ACCOUNT", "Freeze Account", "danger"],
+        ["ESCALATE_SAR", "Escalate SAR", "warn"],
+        ["MONITOR", "Monitor", null],
+        ["DISMISSED", "Dismiss", "ok"],
+      ];
+      for (const [code, label, cls] of actions) {
+        const btn = el("button", cls, label);
+        btn.addEventListener("click", () => commitDecision(code));
+        btnGroup.appendChild(btn);
+      }
+      box.appendChild(btnGroup);
+      slot.appendChild(box);
     }
 
     async function commitDecision(decision) {
       const reviewedBy = document.getElementById("reviewer-input").value || "officer:unknown";
-      const res = await fetch(`/cases/${activeCaseId}/decide`, {
+      const res = await fetch(`/cases/${encodeURIComponent(activeCaseId)}/decide`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ decision, reviewed_by: reviewedBy }),
       });
       const data = await res.json();
-      document.getElementById("verdict-box").innerHTML += `
-        <div class="case-card" style="margin-top:10px;border-color:var(--ok);">
-          <strong>Committed:</strong> ${data.commit_result?.decision || decision}
-        </div>
-      `;
+      const card = el("div", "case-card");
+      card.style.marginTop = "10px";
+      card.style.borderColor = "var(--ok)";
+      card.append(el("strong", null, "Committed:"), " ", String(data.commit_result?.decision || decision));
+      document.getElementById("verdict-box").appendChild(card);
       loadCases();
     }
 
