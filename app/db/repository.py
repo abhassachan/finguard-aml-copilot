@@ -11,6 +11,12 @@ import asyncpg
 
 from app.config import settings
 
+FINAL_DECISIONS = {"DISMISSED", "MONITOR", "FREEZE_ACCOUNT", "ESCALATE_SAR"}
+
+
+class CaseAlreadyDecidedError(ValueError):
+    """Raised when attempting to modify or commit an already-decided case."""
+
 
 class PostgresRepository:
     def __init__(self, dsn: str | None = None) -> None:
@@ -75,7 +81,8 @@ class PostgresRepository:
             c.kyc_tier::text,
             c.risk_score::float,
             cc.case_id::text,
-            cc.langgraph_thread_id
+            cc.langgraph_thread_id,
+            cc.decision::text AS case_decision
         FROM risk_alerts ra
         JOIN transactions t ON t.tx_id = ra.tx_id
         JOIN accounts a ON a.account_id = ra.account_id
@@ -252,6 +259,17 @@ class PostgresRepository:
     ) -> None:
         async with self.pool.acquire() as conn:
             async with conn.transaction():
+                prev = await conn.fetchrow(
+                    "SELECT decision::text FROM compliance_cases WHERE case_id = $1 FOR UPDATE;",
+                    case_id,
+                )
+                if not prev:
+                    raise ValueError(f"Case {case_id} not found")
+                if prev["decision"] in FINAL_DECISIONS:
+                    raise CaseAlreadyDecidedError(
+                        f"Case {case_id} has already been decided ({prev['decision']})"
+                    )
+
                 await conn.execute(
                     """
                     UPDATE compliance_cases
@@ -295,6 +313,10 @@ class PostgresRepository:
                 )
                 if not prev:
                     raise ValueError(f"Case {case_id} not found")
+                if prev["decision"] in FINAL_DECISIONS:
+                    raise CaseAlreadyDecidedError(
+                        f"Case {case_id} has already been decided ({prev['decision']})"
+                    )
 
                 updated = await conn.fetchrow(
                     """

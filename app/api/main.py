@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections import defaultdict
 from contextlib import asynccontextmanager
 import json
 from pathlib import Path
@@ -15,8 +17,16 @@ from pydantic import BaseModel
 
 from app.agent.graph import build_compliance_graph
 from app.config import settings
-from app.db.repository import PostgresRepository
+from app.db.repository import CaseAlreadyDecidedError, FINAL_DECISIONS, PostgresRepository
 from app.rag.retriever import HybridPolicyRetriever
+
+# Per-case asyncio locks cover a single server process only; multi-worker deployments
+# rely on PostgreSQL SELECT ... FOR UPDATE in commit_case_decision as the DB safeguard.
+_case_locks: dict[tuple[int, str], asyncio.Lock] = defaultdict(asyncio.Lock)
+
+
+def _get_case_lock(case_id: UUID) -> asyncio.Lock:
+    return _case_locks[(id(asyncio.get_running_loop()), str(case_id))]
 
 
 class DecisionRequest(BaseModel):
@@ -78,9 +88,14 @@ async def investigate_alert(alert_id: UUID):
     alert_ctx = await app.state.repo.get_alert_context(alert_id)
     if not alert_ctx:
         raise HTTPException(status_code=404, detail="Alert not found")
+    if alert_ctx.get("case_decision") in FINAL_DECISIONS:
+        raise HTTPException(status_code=409, detail="Case has already been decided")
 
     config = {"configurable": {"thread_id": alert_ctx["langgraph_thread_id"]}}
-    result = await app.state.graph.ainvoke({"alert_id": str(alert_id)}, config=config)
+    try:
+        result = await app.state.graph.ainvoke({"alert_id": str(alert_id)}, config=config)
+    except CaseAlreadyDecidedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {
         "status": "PENDING_HUMAN_REVIEW",
         "case_id": result["case_id"],
@@ -96,6 +111,8 @@ async def stream_investigation(alert_id: UUID):
     alert_ctx = await app.state.repo.get_alert_context(alert_id)
     if not alert_ctx:
         raise HTTPException(status_code=404, detail="Alert not found")
+    if alert_ctx.get("case_decision") in FINAL_DECISIONS:
+        raise HTTPException(status_code=409, detail="Case has already been decided")
 
     config = {"configurable": {"thread_id": alert_ctx["langgraph_thread_id"]}}
 
@@ -113,15 +130,25 @@ async def stream_investigation(alert_id: UUID):
 
 @app.post("/cases/{case_id}/decide")
 async def submit_decision(case_id: UUID, body: DecisionRequest):
-    cases = await app.state.repo.list_cases()
-    target = next((c for c in cases if c["case_id"] == str(case_id)), None)
-    if not target:
-        raise HTTPException(status_code=404, detail="Case not found")
+    async with _get_case_lock(case_id):
+        cases = await app.state.repo.list_cases()
+        target = next((c for c in cases if c["case_id"] == str(case_id)), None)
+        if not target:
+            raise HTTPException(status_code=404, detail="Case not found")
+        if target["decision"] in FINAL_DECISIONS:
+            raise HTTPException(status_code=409, detail="Case has already been decided")
 
-    config = {"configurable": {"thread_id": target["langgraph_thread_id"]}}
-    await app.state.graph.aupdate_state(
-        config,
-        {"human_decision": body.decision, "reviewed_by": body.reviewed_by},
-    )
-    final_state = await app.state.graph.ainvoke(None, config=config)
-    return {"status": "COMMITTED", "commit_result": final_state.get("commit_result")}
+        config = {"configurable": {"thread_id": target["langgraph_thread_id"]}}
+        snapshot = await app.state.graph.aget_state(config)
+        if snapshot is None or "commit_decision" not in (snapshot.next or ()):
+            raise HTTPException(status_code=409, detail="No investigation paused at commit_decision")
+
+        await app.state.graph.aupdate_state(
+            config,
+            {"human_decision": body.decision, "reviewed_by": body.reviewed_by},
+        )
+        try:
+            final_state = await app.state.graph.ainvoke(None, config=config)
+        except CaseAlreadyDecidedError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"status": "COMMITTED", "commit_result": final_state.get("commit_result")}
