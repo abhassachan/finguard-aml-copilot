@@ -39,6 +39,9 @@ python -m app.rag.ingest
 python -m eval.run_ragas
 
 # 6. Run FastAPI server
+# On Windows (uses SelectorEventLoop required by psycopg v3):
+python run_local.py
+# On Linux / macOS:
 uvicorn app.api.main:app --reload
 ```
 
