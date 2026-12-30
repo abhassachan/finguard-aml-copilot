@@ -4,10 +4,10 @@ services:
     container_name: finguard-postgres
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-finguard}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-finguard_secret}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env or the environment}
       POSTGRES_DB: ${POSTGRES_DB:-finguard}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -20,8 +20,8 @@ services:
     image: qdrant/qdrant:v1.12.1
     container_name: finguard-qdrant
     ports:
-      - "6333:6333"
-      - "6334:6334"
+      - "127.0.0.1:6333:6333"
+      - "127.0.0.1:6334:6334"
     volumes:
       - qdrant_data:/qdrant/storage
 
@@ -33,7 +33,7 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-finguard}:${POSTGRES_PASSWORD:-finguard_secret}@postgres:5432/${POSTGRES_DB:-finguard}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-finguard}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env or the environment}@postgres:5432/${POSTGRES_DB:-finguard}
       QDRANT_URL: http://qdrant:6333
       SEED_ON_START: ${SEED_ON_START:-true}
     depends_on:

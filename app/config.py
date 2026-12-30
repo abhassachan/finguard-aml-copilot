@@ -1,3 +1,4 @@
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -8,8 +9,17 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # PostgreSQL
-    database_url: str = "postgresql://finguard:finguard_secret@localhost:5432/finguard"
+    # PostgreSQL (required; must be set via .env or environment)
+    database_url: str = ""
+
+    @model_validator(mode="after")
+    def _require_database_url(self) -> "Settings":
+        if not self.database_url.strip():
+            raise ValueError(
+                "DATABASE_URL is required (e.g. postgresql://user:password@localhost:5432/finguard). "
+                "Set it in .env or your environment."
+            )
+        return self
 
     # Qdrant
     qdrant_url: str = "http://localhost:6333"

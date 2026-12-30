@@ -19,11 +19,11 @@ FinGuard is an industrial-grade FinTech compliance investigation system combinin
 ## Quick Start
 
 ```bash
-# 1. Configure environment
+# 1. Configure environment (set POSTGRES_PASSWORD, DATABASE_URL, and OPENAI_API_KEY in .env)
 cp .env.example .env
 
-# 2. Start PostgreSQL & Qdrant (Docker)
-docker compose up -d
+# 2. Start PostgreSQL & Qdrant (Docker, bound to 127.0.0.1 only)
+docker compose up -d postgres qdrant
 
 # 3. Create virtualenv & install dependencies
 python -m venv .venv

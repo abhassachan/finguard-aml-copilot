@@ -8,13 +8,14 @@ from uuid import UUID
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 import numpy as np
+from pydantic import ValidationError
 import pytest
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
 
 from app.agent.graph import build_compliance_graph
 from app.api.main import STATIC_INDEX, app, dashboard, health, health_ready, stream_investigation
-from app.config import settings
+from app.config import Settings, settings
 from app.rag.ingest import load_policy_chunks
 from app.rag.retriever import HybridPolicyRetriever
 
@@ -152,3 +153,13 @@ async def test_health_ready_endpoint() -> None:
     app.state.retriever = mock_retriever
 
     assert await health_ready() == {"status": "ready", "postgres": "ok", "qdrant": "ok"}
+
+
+def test_settings_requires_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with pytest.raises(ValidationError, match="DATABASE_URL is required"):
+        Settings(_env_file=None)
+
+    monkeypatch.setenv("DATABASE_URL", "   ")
+    with pytest.raises(ValidationError, match="DATABASE_URL is required"):
+        Settings(_env_file=None)
